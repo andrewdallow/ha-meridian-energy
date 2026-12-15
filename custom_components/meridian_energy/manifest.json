@@ -1,6 +1,10 @@
 {
   "domain": "meridian_energy",
   "name": "Meridian Energy",
+  "categories": [
+    "energy.meters_monitoring",
+    "energy.energy_prices"
+  ],
   "codeowners": [
     "@andrewdallow"
   ],

@@ -1,4 +1,4 @@
-<img src="https://raw.githubusercontent.com/andrewdallow/ha-meridian-energy/main/custom_components/meridian_energy/brand/logo.png" alt="Meridian Energy" width="300">
+<img src="https://raw.githubusercontent.com/andrewdallow/ha-meridian-energy/main/custom_components/meridian_energy/brand/icon.png" alt="Meridian Energy" width="128">
 
 # Meridian Energy integration for Home Assistant
 
