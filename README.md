@@ -1,9 +1,9 @@
-![Company logo](https://github.com/home-assistant/brands/blob/87e2d7c60931ee822776d2204244ef3eff4d22cf/custom_integrations/meridian_energy/logo.png?raw=true)
+<img src="https://raw.githubusercontent.com/andrewdallow/ha-meridian-energy/main/custom_components/meridian_energy/brand/logo.png" alt="Meridian Energy" width="300">
 
 # Meridian Energy integration for Home Assistant
-![image](https://github.com/andrewdallow/ha-meridian-energy/assets/50791984/26e62938-ea81-4e7f-86a2-c5adf7da5d1f)
 
-Note: This project targets Python 3.14+. Use the provided `scripts/setup` which will prefer `python3.14` when available.
+Imports your hourly electricity usage, costs and billing details from [MyMeridian](https://app.meridianenergy.nz) into Home Assistant, for the Energy dashboard and your automations.
+
 ## How it works
 
 Meridian moved MyMeridian to a new website (app.meridianenergy.nz) in July 2026. Version 3 of this integration uses the same API as that site:
@@ -64,13 +64,15 @@ Version 2 signed in with a password on the old site, which no longer works.
 
 ## Development
 
-`pip install -r requirements-dev.txt`, then `pytest`. Unit tests are in `tests/`. `tests/integration/` runs the integration inside a real Home Assistant with the recorder, using `pytest-homeassistant-custom-component`. Keep its version in step with the `homeassistant` pin.
+This project targets Python 3.14+. `scripts/setup` creates the environment, preferring `python3.14` when it's available. To run the tests directly, `pip install -r requirements-dev.txt`, then `pytest`. Unit tests are in `tests/`. `tests/integration/` runs the integration inside a real Home Assistant with the recorder, using `pytest-homeassistant-custom-component`. Keep its version in step with the `homeassistant` pin.
 
 ## Future enhancements
-Your support is welcomed.
+Issues and pull requests are welcome.
 
 * Support for importing more than one property per config entry
 * Solar export (`GENERATION` readings) as a "return to grid" statistic
 
 ## Acknowledgements
-This integration is not supported / endorsed by, nor affiliated with, Meridian Energy.
+This repository started as a fork of [codyc1515/ha-meridian-energy](https://github.com/codyc1515/ha-meridian-energy). Version 3 is a rewrite for Meridian's new MyMeridian site.
+
+This integration is not supported or endorsed by, nor affiliated with, Meridian Energy.
