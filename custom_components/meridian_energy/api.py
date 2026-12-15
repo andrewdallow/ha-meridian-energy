@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import logging
 import time
 from typing import Any
@@ -21,6 +21,7 @@ from .const import (
     GRAPHQL_URL,
     PAGE_SIZE,
     SITE_ORIGIN,
+    TIMEZONE,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -98,6 +99,72 @@ query GetMeasurements(
 }
 """
 
+DAILY_QUERY = """
+query GetDailyMeasurements(
+  $accountNumber: String!
+  $propertyId: ID!
+  $startOn: Date
+  $endOn: Date
+  $marketSupplyPointId: String
+) {
+  account(accountNumber: $accountNumber) {
+    property(id: $propertyId) {
+      measurements(
+        startOn: $startOn
+        endOn: $endOn
+        first: 100
+        timezone: "Pacific/Auckland"
+        utilityFilters: [{
+          electricityFilters: {
+            readingFrequencyType: DAY_INTERVAL
+            readingDirection: CONSUMPTION
+            readingQuality: COMBINED
+            marketSupplyPointId: $marketSupplyPointId
+          }
+        }]
+      ) {
+        edges {
+          node {
+            value
+            unit
+            ... on IntervalMeasurementType { startAt }
+            metaData {
+              utilityFilters {
+                ... on ElectricityFiltersOutput { readingQuality }
+              }
+              statistics {
+                type
+                costInclTax { estimatedAmount }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
+"""
+
+BILLING_QUERY = """
+query GetBilling($accountNumber: String!) {
+  account(accountNumber: $accountNumber) {
+    balance(includeAllLedgers: true)
+    payments(first: 10) {
+      edges { node { amount paymentDate status } }
+    }
+    bills(first: 1) {
+      edges { node { fromDate toDate issuedDate } }
+    }
+    agreements {
+      isActive
+      chargingPeriods(first: 3) {
+        edges { node { fromDate toDate } }
+      }
+    }
+  }
+}
+"""
+
 # Kraken error codes that mean the token was not accepted.
 KRAKEN_AUTH_ERRORS = {"KT-CT-1111", "KT-CT-1112", "KT-CT-1124", "KT-CT-1139"}
 
@@ -137,6 +204,43 @@ class HourlyReading:
     actual: bool
     # Energy cost in NZD including GST, when Meridian provides it.
     cost: float | None
+    # Daily fixed (standing) charge for this hour in NZD including GST.
+    fixed_cost: float | None = None
+
+
+@dataclass(frozen=True)
+class DailyReading:
+    """One day of consumption, actual or Meridian's estimate."""
+
+    day: date
+    kwh: float
+    actual: bool
+    # Energy plus fixed charge in NZD including GST, when Meridian provides it.
+    cost: float | None
+
+
+@dataclass(frozen=True)
+class Payment:
+    """A payment on the account."""
+
+    amount: float
+    date: date
+    status: str
+
+
+@dataclass(frozen=True)
+class BillingInfo:
+    """Balance, payments, bills and the current charging period."""
+
+    # Positive means credit, negative means money owed (NZD).
+    balance: float
+    payments: list[Payment]
+    last_bill_issued: date | None
+    last_bill_from: date | None
+    last_bill_to: date | None
+    # Current charging period as local dates, end inclusive.
+    period_start: date | None
+    period_end: date | None
 
 
 async def _post(
@@ -337,23 +441,119 @@ class MeridianEnergyApi:
             after = page["endCursor"]
         return sorted(readings, key=lambda r: r.start)
 
+    async def async_get_daily_usage(
+        self,
+        account_number: str,
+        property_id: str,
+        start: date,
+        end: date,
+        icp: str | None = None,
+    ) -> list[DailyReading]:
+        """Return daily usage and cost, with Meridian's estimates for future days."""
+        data = await self.async_graphql(
+            DAILY_QUERY,
+            {
+                "accountNumber": account_number,
+                "propertyId": property_id,
+                "startOn": start.isoformat(),
+                "endOn": end.isoformat(),
+                "marketSupplyPointId": icp,
+            },
+        )
+        edges = data["account"]["property"]["measurements"]["edges"]
+        return sorted((_parse_daily(e["node"]) for e in edges), key=lambda r: r.day)
 
-def _parse_reading(node: dict[str, Any]) -> HourlyReading:
-    meta = node.get("metaData") or {}
-    quality = (meta.get("utilityFilters") or {}).get("readingQuality")
-    cost = None
+    async def async_get_billing(self, account_number: str, today: date) -> BillingInfo:
+        """Return balance, payments, the latest bill and the charging period."""
+        data = await self.async_graphql(BILLING_QUERY, {"accountNumber": account_number})
+        return _parse_billing(data["account"], today)
+
+
+def _cost(meta: dict[str, Any], cost_type: str) -> float | None:
+    """Sum the costs of one type, converting Meridian's cents to NZD."""
+    total = None
     for stat in meta.get("statistics") or []:
-        if stat.get("type") == "CONSUMPTION_COST":
+        if stat.get("type") == cost_type:
             amount = (stat.get("costInclTax") or {}).get("estimatedAmount")
             if amount is not None:
-                # Meridian reports cents.
-                cost = (cost or 0.0) + float(amount) / 100
+                total = (total or 0.0) + float(amount) / 100
+    return total
+
+
+def _kwh(node: dict[str, Any]) -> float:
     kwh = float(node["value"])
     if (node.get("unit") or "kwh").lower() == "wh":
         kwh /= 1000
+    return kwh
+
+
+def _is_actual(meta: dict[str, Any]) -> bool:
+    return (meta.get("utilityFilters") or {}).get("readingQuality") == "ACTUAL"
+
+
+def _parse_reading(node: dict[str, Any]) -> HourlyReading:
+    meta = node.get("metaData") or {}
     return HourlyReading(
         start=datetime.fromisoformat(node["startAt"]),
-        kwh=kwh,
-        actual=quality == "ACTUAL",
+        kwh=_kwh(node),
+        actual=_is_actual(meta),
+        cost=_cost(meta, "CONSUMPTION_COST"),
+        fixed_cost=_cost(meta, "STANDING_CHARGE_COST"),
+    )
+
+
+def _parse_daily(node: dict[str, Any]) -> DailyReading:
+    meta = node.get("metaData") or {}
+    energy = _cost(meta, "CONSUMPTION_COST")
+    fixed = _cost(meta, "STANDING_CHARGE_COST")
+    cost = None if energy is None and fixed is None else (energy or 0.0) + (fixed or 0.0)
+    return DailyReading(
+        day=datetime.fromisoformat(node["startAt"]).date(),
+        kwh=_kwh(node),
+        actual=_is_actual(meta),
         cost=cost,
+    )
+
+
+def _local_date(value: str | None) -> date | None:
+    """Parse a Kraken date or datetime as a Pacific/Auckland date."""
+    if not value:
+        return None
+    if len(value) == 10:
+        return date.fromisoformat(value)
+    return datetime.fromisoformat(value).astimezone(TIMEZONE).date()
+
+
+def _parse_billing(account: dict[str, Any], today: date) -> BillingInfo:
+    payments = [
+        Payment(
+            amount=float(edge["node"]["amount"]) / 100,
+            date=date.fromisoformat(edge["node"]["paymentDate"][:10]),
+            status=edge["node"]["status"],
+        )
+        for edge in (account.get("payments") or {}).get("edges", [])
+    ]
+    bills = [edge["node"] for edge in (account.get("bills") or {}).get("edges", [])]
+    bill = bills[0] if bills else {}
+
+    period_start = period_end = None
+    for agreement in account.get("agreements") or []:
+        if not agreement.get("isActive"):
+            continue
+        for edge in (agreement.get("chargingPeriods") or {}).get("edges", []):
+            start = _local_date(edge["node"]["fromDate"])
+            # toDate is midnight at the end of the period.
+            end = _local_date(edge["node"]["toDate"])
+            if start and end and start <= today < end:
+                period_start, period_end = start, end - timedelta(days=1)
+
+    return BillingInfo(
+        # Kraken balances are cents, negative when the customer owes money.
+        balance=float(account.get("balance") or 0) / 100,
+        payments=payments,
+        last_bill_issued=_local_date(bill.get("issuedDate")),
+        last_bill_from=_local_date(bill.get("fromDate")),
+        last_bill_to=_local_date(bill.get("toDate")),
+        period_start=period_start,
+        period_end=period_end,
     )

@@ -10,10 +10,30 @@ Meridian moved MyMeridian to a new website (app.meridianenergy.nz) in July 2026.
 
 * You sign in with your email. Meridian emails you a code, and you enter it in Home Assistant. No password is stored.
 * The integration keeps the long-lived sign-in token, so you only enter a code again if Meridian ends the session. Home Assistant then shows a **Re-authenticate** prompt.
-* Every 3 hours it imports your hourly usage into two long-term statistics for the Energy dashboard:
+* Every 3 hours it imports your hourly usage into long-term statistics for the Energy dashboard:
   * `meridian_energy:consumption` (kWh)
-  * `meridian_energy:cost` (NZD including GST, from Meridian's per-hour cost; the daily fixed charge is not included)
+  * `meridian_energy:cost`: energy cost (NZD including GST, from Meridian's per-hour cost)
+  * `meridian_energy:fixed_cost`: the daily fixed charge, spread across each hour
+  * `meridian_energy:total_cost`: energy cost plus the fixed charge, which matches your bill
 * Only actual meter reads are imported. Meridian's data usually arrives a day late.
+* If no new data arrives for 4 days, Home Assistant raises a repair notice. It clears itself when data arrives again.
+
+### Sensors
+
+| Sensor | What it shows |
+| --- | --- |
+| Last reading | Start of the latest hour imported |
+| Energy price | Your current energy rate in NZD/kWh, from the latest hour |
+| Account balance | Positive is credit, negative is money owed |
+| Amount due | What you currently owe |
+| Next payment / Next payment date | The next scheduled payment |
+| Last bill issued | Date of the latest bill, with its period as attributes |
+| Bill so far | Cost of the current billing period up to today |
+| Estimated bill | Meridian's estimate for the whole current billing period |
+
+### Diagnostics
+
+**Settings > Devices & services > Meridian Energy > ⋮ > Download diagnostics** gives a debug file for bug reports. Your email, sign-in token, account number, property and ICP are removed.
 
 ## Getting started
 You will need an existing active consumer Meridian Energy account that can sign in at https://app.meridianenergy.nz.
@@ -32,7 +52,7 @@ Copy all files in the custom_components/meridian_energy folder to your Home Assi
 ### Setup
 Add **Meridian Energy** from **Settings > Devices & services**, enter your email, then enter the code Meridian emails you. If your login has more than one property, pick the one to import.
 
-Then open **Settings > Dashboards > Energy**, add a grid consumption source using **Meridian Energy consumption**, and choose **Use an entity tracking the total costs** with **Meridian Energy cost**.
+Then open **Settings > Dashboards > Energy**, add a grid consumption source using **Meridian Energy consumption**, and choose **Use an entity tracking the total costs** with **Meridian Energy total cost** (or **Meridian Energy cost** to leave out the daily fixed charge).
 
 ## Upgrading from version 2
 
@@ -40,7 +60,11 @@ Version 2 signed in with a password on the old site, which no longer works.
 
 1. After updating, Home Assistant shows a **Re-authenticate** prompt for Meridian Energy. Confirm your email and enter the emailed code.
 2. On its first run, the integration imports everything from where the old day/night statistics (`meridian_energy:consumption_day` and `meridian_energy:consumption_night`) stopped, so no hours are counted twice.
-3. In the Energy dashboard, keep the old day/night sources for their history and add the new consumption and cost statistics as described above.
+3. In the Energy dashboard, keep the old day/night sources for their history and add the new consumption and total cost statistics as described above.
+
+## Development
+
+`pip install -r requirements-dev.txt`, then `pytest`. Unit tests are in `tests/`. `tests/integration/` runs the integration inside a real Home Assistant with the recorder, using `pytest-homeassistant-custom-component`. Keep its version in step with the `homeassistant` pin.
 
 ## Future enhancements
 Your support is welcomed.

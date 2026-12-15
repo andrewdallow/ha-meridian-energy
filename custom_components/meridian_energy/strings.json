@@ -46,7 +46,37 @@
     "sensor": {
       "last_reading": {
         "name": "Last reading"
+      },
+      "price": {
+        "name": "Energy price"
+      },
+      "balance": {
+        "name": "Account balance"
+      },
+      "amount_due": {
+        "name": "Amount due"
+      },
+      "next_payment_amount": {
+        "name": "Next payment"
+      },
+      "next_payment_date": {
+        "name": "Next payment date"
+      },
+      "last_bill_issued": {
+        "name": "Last bill issued"
+      },
+      "period_cost_to_date": {
+        "name": "Bill so far"
+      },
+      "period_cost_estimate": {
+        "name": "Estimated bill"
       }
+    }
+  },
+  "issues": {
+    "stale_data": {
+      "title": "Meridian usage data is out of date",
+      "description": "No new usage has arrived from Meridian since {last}. Meridian usually sends data about a day late, so this may mean the meter, Meridian's systems or the integration has a problem. Check MyMeridian, and the Home Assistant logs for Meridian Energy errors. This notice clears itself when new data arrives."
     }
   }
 }
