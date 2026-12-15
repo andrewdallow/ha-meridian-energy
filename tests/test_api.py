@@ -1,176 +1,189 @@
-"""Tests for the Meridian Energy API module."""
+"""Tests for the Meridian API client."""
 
-from unittest.mock import Mock, patch
+from datetime import date
+import re
 
+import aiohttp
+from aioresponses import aioresponses
 import pytest
 
-from custom_components.meridian_energy.api import MeridianEnergyApi
+from custom_components.meridian_energy.api import (
+    MeridianApiError,
+    MeridianAuthError,
+    MeridianCodeError,
+    MeridianEnergyApi,
+    async_request_code,
+    async_verify_code,
+)
+from custom_components.meridian_energy.const import (
+    AUTH_URL,
+    FIREBASE_REFRESH_URL,
+    FIREBASE_SIGN_IN_URL,
+    GRAPHQL_URL,
+)
+from tests.conftest import measurement
+
+REFRESH = re.compile(re.escape(FIREBASE_REFRESH_URL) + r".*")
+SIGN_IN = re.compile(re.escape(FIREBASE_SIGN_IN_URL) + r".*")
 
 
-@pytest.mark.unit
-class TestMeridianEnergyApi:
-    """Test suite for MeridianEnergyApi."""
+@pytest.fixture
+async def session():
+    """Return an aiohttp session."""
+    async with aiohttp.ClientSession() as s:
+        yield s
 
-    def test_api_initialization(self):
-        """Test API initialization."""
-        email = "test@example.com"
-        password = "test_password"
 
-        api = MeridianEnergyApi(email, password)
+def refresh_ok(mock, token="id-1", refresh="refresh-1"):
+    """Queue a successful token refresh."""
+    mock.post(
+        REFRESH,
+        payload={"id_token": token, "expires_in": "3600", "refresh_token": refresh},
+    )
 
-        assert api._email == email
-        assert api._password == password
-        assert api._url_base == "https://secure.meridianenergy.co.nz/"
-        assert api._token is None
-        assert api._data is None
-        assert api._session is not None
 
-    @patch("custom_components.meridian_energy.api.BeautifulSoup")
-    def test_token_retrieval_success(self, mock_soup):
-        """Test successful token retrieval."""
-        api = MeridianEnergyApi("test@example.com", "password")
+async def test_request_code_sends_email(session):
+    """A code request posts the email and returns a journey id."""
+    with aioresponses() as m:
+        m.post(f"{AUTH_URL}/email-connector", status=200, body="sent")
+        journey = await async_request_code(session, "me@example.com")
+        call = list(m.requests.values())[0][0]
+    assert len(journey) == 36
+    assert call.kwargs["json"]["email"] == "me@example.com"
+    assert call.kwargs["json"]["otpEnabled"] is True
+    assert call.kwargs["json"]["journeyId"] == journey
 
-        # Mock the session and response
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.text = (
-            "<html><input name='authenticity_token' value='test_token'/></html>"
+
+async def test_request_code_unknown_email(session):
+    """A 404 means Meridian has no login for the email."""
+    with aioresponses() as m:
+        m.post(f"{AUTH_URL}/email-connector", status=404)
+        with pytest.raises(MeridianAuthError):
+            await async_request_code(session, "nobody@example.com")
+
+
+async def test_verify_code_returns_refresh_token(session):
+    """A good code is swapped for a Firebase refresh token."""
+    with aioresponses() as m:
+        m.post(f"{AUTH_URL}/email-otp-authenticator", payload={"customToken": "ct"})
+        m.post(SIGN_IN, payload={"idToken": "id", "refreshToken": "rt", "expiresIn": "3600"})
+        assert await async_verify_code(session, "me@example.com", "123456", "j") == "rt"
+
+
+async def test_verify_code_wrong_code(session):
+    """A rejected code raises MeridianCodeError."""
+    with aioresponses() as m:
+        m.post(f"{AUTH_URL}/email-otp-authenticator", status=400, payload={"error": "bad"})
+        with pytest.raises(MeridianCodeError):
+            await async_verify_code(session, "me@example.com", "000000", "j")
+
+
+async def test_graphql_sends_raw_id_token(session):
+    """The ID token goes in Authorization without a Bearer prefix."""
+    with aioresponses() as m:
+        refresh_ok(m)
+        m.post(GRAPHQL_URL, payload={"data": {"ok": True}})
+        api = MeridianEnergyApi(session, "refresh-1")
+        assert await api.async_graphql("{ok}") == {"ok": True}
+        gql_call = [v for k, v in m.requests.items() if str(k[1]) == GRAPHQL_URL][0][0]
+    assert gql_call.kwargs["headers"]["Authorization"] == "id-1"
+
+
+async def test_rotated_refresh_token_is_reported(session):
+    """A new refresh token from Firebase is passed to the callback."""
+    saved = []
+    with aioresponses() as m:
+        refresh_ok(m, refresh="refresh-2")
+        m.post(GRAPHQL_URL, payload={"data": {}})
+        api = MeridianEnergyApi(session, "refresh-1", saved.append)
+        await api.async_graphql("{x}")
+    assert saved == ["refresh-2"]
+    assert api.refresh_token == "refresh-2"
+
+
+async def test_expired_refresh_token_raises_auth_error(session):
+    """A refresh token Firebase rejects means the user must sign in again."""
+    with aioresponses() as m:
+        m.post(REFRESH, status=400, payload={"error": {"message": "TOKEN_EXPIRED"}})
+        api = MeridianEnergyApi(session, "old")
+        with pytest.raises(MeridianAuthError):
+            await api.async_graphql("{x}")
+
+
+async def test_kraken_auth_error_retries_with_new_token(session):
+    """A Kraken JWT error refreshes the token and retries once."""
+    with aioresponses() as m:
+        refresh_ok(m, token="id-1")
+        m.post(GRAPHQL_URL, payload={"errors": [{"message": "expired", "extensions": {"errorCode": "KT-CT-1124"}}]})
+        refresh_ok(m, token="id-2")
+        m.post(GRAPHQL_URL, payload={"data": {"ok": 1}})
+        api = MeridianEnergyApi(session, "refresh-1")
+        assert await api.async_graphql("{ok}") == {"ok": 1}
+
+
+async def test_other_graphql_errors_raise_api_error(session):
+    """Non-auth GraphQL errors raise MeridianApiError."""
+    with aioresponses() as m:
+        refresh_ok(m)
+        m.post(GRAPHQL_URL, payload={"errors": [{"message": "Invalid pagination parameters."}]})
+        api = MeridianEnergyApi(session, "refresh-1")
+        with pytest.raises(MeridianApiError):
+            await api.async_graphql("{x}")
+
+
+async def test_get_properties(session):
+    """Accounts and properties are flattened."""
+    accounts = {
+        "viewer": {
+            "accounts": [
+                {
+                    "number": "A-123",
+                    "status": "ACTIVE",
+                    "properties": [
+                        {"id": 42, "address": "1 Main St", "meterPoints": [{"marketIdentifier": "ICP1"}]}
+                    ],
+                }
+            ]
+        }
+    }
+    with aioresponses() as m:
+        refresh_ok(m)
+        m.post(GRAPHQL_URL, payload={"data": accounts})
+        props = await MeridianEnergyApi(session, "r").async_get_properties()
+    assert len(props) == 1
+    assert props[0].account_number == "A-123"
+    assert props[0].property_id == "42"
+    assert props[0].icp == "ICP1"
+
+
+def page(edges, has_next=False, cursor=None):
+    """Build a measurements response page."""
+    return {
+        "data": {
+            "account": {
+                "property": {
+                    "measurements": {
+                        "pageInfo": {"hasNextPage": has_next, "endCursor": cursor},
+                        "edges": edges,
+                    }
+                }
+            }
+        }
+    }
+
+
+async def test_hourly_usage_pages_and_parses(session):
+    """Pages are followed and readings parsed, cost converted from cents."""
+    with aioresponses() as m:
+        refresh_ok(m)
+        m.post(GRAPHQL_URL, payload=page([measurement("2026-12-10T01:00:00+13:00", 1.646, cost_cents=40.58)], True, "c1"))
+        m.post(GRAPHQL_URL, payload=page([measurement("2026-12-10T00:00:00+13:00", 1.42, "ESTIMATE")]))
+        readings = await MeridianEnergyApi(session, "r").async_get_hourly_usage(
+            "A-123", "42", date(2026, 12, 10), date(2026, 12, 10)
         )
-
-        api._session.get = Mock(return_value=mock_response)
-
-        # Mock BeautifulSoup
-        mock_soup_instance = Mock()
-        mock_token_input = Mock()
-        mock_token_input.__getitem__ = Mock(return_value="test_token")
-        mock_soup_instance.find = Mock(return_value=mock_token_input)
-        mock_soup.return_value = mock_soup_instance
-
-        # Mock login
-        api.login = Mock()
-
-        api.token()
-
-        api._session.get.assert_called_once_with(api._url_base)
-        assert api._token == "test_token"
-        api.login.assert_called_once()
-
-    def test_token_retrieval_failure(self):
-        """Test token retrieval with non-200 status."""
-        api = MeridianEnergyApi("test@example.com", "password")
-
-        # Mock failed response
-        mock_response = Mock()
-        mock_response.status_code = 500
-        api._session.get = Mock(return_value=mock_response)
-
-        api.token()
-
-        api._session.get.assert_called_once()
-        assert api._token is None
-
-    def test_login_success(self):
-        """Test successful login."""
-        api = MeridianEnergyApi("test@example.com", "test_password")
-        api._token = "test_token"
-        api.get_data = Mock(return_value="data")
-
-        mock_response = Mock()
-        mock_response.status_code = 200
-        api._session.post = Mock(return_value=mock_response)
-
-        result = api.login()
-
-        assert result is True
-        api._session.post.assert_called_once()
-        api.get_data.assert_called_once()
-
-        # Verify form data
-        call_args = api._session.post.call_args
-        assert call_args[1]["data"]["email"] == "test@example.com"
-        assert call_args[1]["data"]["password"] == "test_password"
-        assert call_args[1]["data"]["authenticity_token"] == "test_token"
-
-    def test_login_failure(self):
-        """Test failed login."""
-        api = MeridianEnergyApi("test@example.com", "wrong_password")
-        api._token = "test_token"
-
-        mock_response = Mock()
-        mock_response.status_code = 401
-        api._session.post = Mock(return_value=mock_response)
-
-        result = api.login()
-
-        assert result is False
-        api._session.post.assert_called_once()
-
-    def test_get_data_success(self):
-        """Test successful data retrieval."""
-        api = MeridianEnergyApi("test@example.com", "password")
-
-        expected_data = "HDR,1,Electricity\nDET,1,50001234"
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.text = expected_data
-        api._session.get = Mock(return_value=mock_response)
-
-        result = api.get_data()
-
-        assert result == expected_data
-        api._session.get.assert_called_once()
-
-        # Verify URL construction contains date parameters
-        call_url = api._session.get.call_args[0][0]
-        assert "date_from=" in call_url
-        assert "date_to=" in call_url
-        assert "download=true" in call_url
-
-    def test_get_data_empty_response(self):
-        """Test data retrieval with an empty response."""
-        api = MeridianEnergyApi("test@example.com", "password")
-
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.text = ""
-        api._session.get = Mock(return_value=mock_response)
-
-        result = api.get_data()
-
-        assert result is False
-
-    def test_get_data_failure(self):
-        """Test data retrieval failure."""
-        api = MeridianEnergyApi("test@example.com", "password")
-
-        mock_response = Mock()
-        mock_response.status_code = 500
-        mock_response.text = "error data"
-        api._session.get = Mock(return_value=mock_response)
-
-        result = api.get_data()
-
-        assert result is False
-
-    @patch("custom_components.meridian_energy.api.datetime")
-    def test_get_data_date_range(self, mock_datetime):
-        """Test get_data constructs the correct date range."""
-        from datetime import datetime as dt
-
-        api = MeridianEnergyApi("test@example.com", "password")
-
-        # Mock datetime
-        test_date = dt(2026, 1, 15)
-        mock_datetime.now.return_value = test_date
-        mock_datetime.strptime = dt.strptime
-
-        mock_response = Mock()
-        mock_response.status_code = 200
-        mock_response.text = "data"
-        api._session.get = Mock(return_value=mock_response)
-
-        api.get_data()
-
-        call_url = api._session.get.call_args[0][0]
-        # Should contain today's date and 365 days ago
-        assert "15/01/2026" in call_url
+    assert [r.kwh for r in readings] == [1.42, 1.646]
+    assert readings[0].actual is False
+    assert readings[0].cost is None
+    assert readings[1].actual is True
+    assert readings[1].cost == pytest.approx(0.4058)
+    assert readings[1].start.utcoffset().total_seconds() == 13 * 3600
