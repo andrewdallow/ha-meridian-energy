@@ -1,9 +1,9 @@
-![Company logo](https://github.com/home-assistant/brands/blob/87e2d7c60931ee822776d2204244ef3eff4d22cf/custom_integrations/meridian_energy/logo.png?raw=true)
+<img src="https://raw.githubusercontent.com/andrewdallow/ha-meridian-energy/main/custom_components/meridian_energy/brand/logo.png" alt="Meridian Energy" width="300">
 
 # Meridian Energy integration for Home Assistant
-![image](https://github.com/andrewdallow/ha-meridian-energy/assets/50791984/26e62938-ea81-4e7f-86a2-c5adf7da5d1f)
 
-Note: This project targets Python 3.14+. Use the provided `scripts/setup` which will prefer `python3.14` when available.
+Imports your hourly electricity usage, costs and billing details from [MyMeridian](https://app.meridianenergy.nz) into Home Assistant, for the Energy dashboard and your automations.
+
 ## How it works
 
 Meridian moved MyMeridian to a new website (app.meridianenergy.nz) in July 2026. Version 3 of this integration uses the same API as that site:
@@ -40,17 +40,31 @@ You will need an existing active consumer Meridian Energy account that can sign 
 
 ## Installation
 
-### HACS (recommended)
-1. [Install HACS](https://hacs.xyz/docs/setup/download), if you did not already
-2. [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=andrewdallow&repository=ha-meridian-energy&category=integration)
-3. Install the Meridian Energy integration
-4. Restart Home Assistant
+### Marketplace (recommended, Home Assistant 2026.11 or later)
+
+[![Open your Home Assistant instance and open this repository in the Marketplace.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=andrewdallow&repository=ha-meridian-energy&category=integration)
+
+Or add it by hand:
+
+1. Go to **Settings > Marketplace**. The first time, read the notice and select **I understand the risks and agree**.
+2. Select **Add from link** in the upper-right corner, enter `andrewdallow/ha-meridian-energy` under **GitHub link**, and select **Add**. If you're asked, choose **Integration** as the type. Adding a custom repository asks you to connect GitHub once.
+3. Open **Meridian Energy** from the list, select **Install**, check the version, then select **Install** again.
+
+Setup starts straight away, with no restart needed. Updates appear under **Settings > Updates**, and installing an update needs a restart.
+
+If you already installed this integration through HACS, the Marketplace takes it over automatically when you update Home Assistant.
+
+### HACS (Home Assistant before 2026.11)
+1. [Install HACS](https://hacs.xyz/docs/setup/download), if you haven't already.
+2. Use the button above to add this repository to HACS.
+3. Install the Meridian Energy integration.
+4. Restart Home Assistant.
 
 ### Manually
-Copy all files in the custom_components/meridian_energy folder to your Home Assistant folder *config/custom_components/meridian_energy*.
+Copy the `custom_components/meridian_energy` folder into your Home Assistant `config/custom_components/` folder, then restart Home Assistant.
 
 ### Setup
-Add **Meridian Energy** from **Settings > Devices & services**, enter your email, then enter the code Meridian emails you. If your login has more than one property, pick the one to import.
+If setup didn't start after installing, add **Meridian Energy** from **Settings > Devices & services**. Enter your email, then enter the code Meridian emails you. If your login has more than one property, pick the one to import.
 
 Then open **Settings > Dashboards > Energy**, add a grid consumption source using **Meridian Energy consumption**, and choose **Use an entity tracking the total costs** with **Meridian Energy total cost** (or **Meridian Energy cost** to leave out the daily fixed charge).
 
@@ -64,13 +78,9 @@ Version 2 signed in with a password on the old site, which no longer works.
 
 ## Development
 
-`pip install -r requirements-dev.txt`, then `pytest`. Unit tests are in `tests/`. `tests/integration/` runs the integration inside a real Home Assistant with the recorder, using `pytest-homeassistant-custom-component`. Keep its version in step with the `homeassistant` pin.
-
-## Future enhancements
-Your support is welcomed.
-
-* Support for importing more than one property per config entry
-* Solar export (`GENERATION` readings) as a "return to grid" statistic
+This project targets Python 3.14+. `scripts/setup` creates the environment, preferring `python3.14` when it's available. To run the tests directly, `pip install -r requirements-dev.txt`, then `pytest`. Unit tests are in `tests/`. `tests/integration/` runs the integration inside a real Home Assistant with the recorder, using `pytest-homeassistant-custom-component`. Keep its version in step with the `homeassistant` pin.
 
 ## Acknowledgements
-This integration is not supported / endorsed by, nor affiliated with, Meridian Energy.
+This repository started as a fork of [codyc1515/ha-meridian-energy](https://github.com/codyc1515/ha-meridian-energy). Version 3 is a rewrite for Meridian's new MyMeridian site.
+
+This integration is not supported or endorsed by, nor affiliated with, Meridian Energy.
