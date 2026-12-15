@@ -187,3 +187,60 @@ async def test_hourly_usage_pages_and_parses(session):
     assert readings[1].actual is True
     assert readings[1].cost == pytest.approx(0.4058)
     assert readings[1].start.utcoffset().total_seconds() == 13 * 3600
+
+
+async def test_hourly_reading_includes_fixed_charge(session):
+    """The standing charge is parsed as the hour's fixed cost."""
+    with aioresponses() as m:
+        refresh_ok(m)
+        m.post(GRAPHQL_URL, payload=page([measurement("2026-12-10T01:00:00+13:00", 1.0, cost_cents=24.66)]))
+        readings = await MeridianEnergyApi(session, "r").async_get_hourly_usage(
+            "A-123", "42", date(2026, 12, 10), date(2026, 12, 10)
+        )
+    assert readings[0].fixed_cost == pytest.approx(0.162)
+
+
+async def test_daily_usage_adds_energy_and_fixed_cost(session):
+    """Daily cost is energy plus the fixed charge, estimates flagged."""
+    edges = [
+        measurement("2026-12-15T00:00:00+13:00", 38.5, "ESTIMATE", cost_cents=950.02),
+        measurement("2026-12-14T00:00:00+13:00", 30.8, cost_cents=759.92),
+    ]
+    with aioresponses() as m:
+        refresh_ok(m)
+        m.post(GRAPHQL_URL, payload=page(edges))
+        days = await MeridianEnergyApi(session, "r").async_get_daily_usage(
+            "A-123", "42", date(2026, 12, 14), date(2026, 12, 15)
+        )
+    assert [d.day for d in days] == [date(2026, 12, 14), date(2026, 12, 15)]
+    assert days[0].cost == pytest.approx(7.5992 + 0.162)
+    assert days[1].actual is False
+
+
+async def test_billing(session):
+    """Balance, payments, last bill and the current charging period are parsed."""
+    account = {
+        "balance": -39399,
+        "payments": {"edges": [
+            {"node": {"amount": 39399, "paymentDate": "2026-12-29", "status": "REQUESTED"}},
+            {"node": {"amount": 42005, "paymentDate": "2026-11-27", "status": "CLEARED"}},
+        ]},
+        "bills": {"edges": [{"node": {"fromDate": "2026-11-13", "toDate": "2026-12-12", "issuedDate": "2026-12-13"}}]},
+        "agreements": [
+            {"isActive": False, "chargingPeriods": {"edges": []}},
+            {"isActive": True, "chargingPeriods": {"edges": [
+                {"node": {"fromDate": "2026-12-11T11:00:00+00:00", "toDate": "2027-01-12T00:00:00+13:00"}},
+                {"node": {"fromDate": "2026-11-11T11:00:00+00:00", "toDate": "2026-12-11T11:00:00+00:00"}},
+            ]}},
+        ],
+    }
+    with aioresponses() as m:
+        refresh_ok(m)
+        m.post(GRAPHQL_URL, payload={"data": {"account": account}})
+        billing = await MeridianEnergyApi(session, "r").async_get_billing("A-123", date(2026, 12, 15))
+    assert billing.balance == -393.99
+    assert billing.payments[0].amount == 393.99
+    assert billing.payments[0].date == date(2026, 12, 29)
+    assert billing.last_bill_issued == date(2026, 12, 13)
+    assert billing.period_start == date(2026, 12, 12)
+    assert billing.period_end == date(2027, 1, 11)

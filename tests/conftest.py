@@ -8,8 +8,8 @@ from homeassistant.core import HomeAssistant
 
 
 @pytest.fixture
-def hass():
-    """Return a mock Home Assistant instance."""
+def mock_hass():
+    """Return a mock Home Assistant instance for unit tests."""
     hass = Mock(spec=HomeAssistant)
     hass.data = {}
     hass.async_add_executor_job = AsyncMock()

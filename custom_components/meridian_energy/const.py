@@ -14,6 +14,9 @@ PLATFORMS = [
 
 TIMEZONE = ZoneInfo("Pacific/Auckland")
 UPDATE_INTERVAL = timedelta(hours=3)
+# Raise a repair issue when the newest imported hour is older than this.
+# Meridian data normally arrives about a day late.
+STALE_AFTER = timedelta(days=4)
 
 # Config entry keys
 CONF_REFRESH_TOKEN = "refresh_token"
@@ -36,6 +39,8 @@ SITE_ORIGIN = "https://app.meridianenergy.nz"
 # Long-term statistics
 STAT_CONSUMPTION = f"{DOMAIN}:consumption"
 STAT_COST = f"{DOMAIN}:cost"
+STAT_FIXED_COST = f"{DOMAIN}:fixed_cost"
+STAT_TOTAL_COST = f"{DOMAIN}:total_cost"
 # Day/night statistics written by version 2.x; read only to know where they stop.
 LEGACY_STATS = (f"{DOMAIN}:consumption_day", f"{DOMAIN}:consumption_night")
 
