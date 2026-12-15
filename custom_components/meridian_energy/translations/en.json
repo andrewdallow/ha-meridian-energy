@@ -1,0 +1,52 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Sign in to Meridian",
+        "description": "Enter the email you use for MyMeridian. Meridian will email you a sign-in code.",
+        "data": {
+          "email": "Email"
+        }
+      },
+      "code": {
+        "title": "Enter your code",
+        "description": "Enter the code Meridian emailed to {email}.",
+        "data": {
+          "code": "Code"
+        }
+      },
+      "property": {
+        "title": "Choose a property",
+        "description": "Your login has more than one property. Choose the one to import.",
+        "data": {
+          "property": "Property"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Sign in to Meridian again",
+        "description": "Your Meridian sign-in has expired, or this is the first start since Meridian moved to its new website. Confirm your email and Meridian will email you a new code.",
+        "data": {
+          "email": "Email"
+        }
+      }
+    },
+    "error": {
+      "cannot_connect": "Could not reach Meridian. Try again later.",
+      "unknown_email": "Meridian has no login for that email.",
+      "invalid_code": "That code is wrong or has expired.",
+      "invalid_auth": "Meridian did not accept the sign-in."
+    },
+    "abort": {
+      "already_configured": "This property is already set up.",
+      "reauth_successful": "Signed in again.",
+      "no_properties": "No properties were found on this Meridian login."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "last_reading": {
+        "name": "Last reading"
+      }
+    }
+  }
+}
