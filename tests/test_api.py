@@ -1,7 +1,9 @@
 """Tests for the Meridian API client."""
 
 from datetime import date
+from functools import partial
 import re
+from unittest.mock import Mock
 
 import aiohttp
 from aioresponses import aioresponses
@@ -25,6 +27,19 @@ from tests.conftest import measurement
 
 REFRESH = re.compile(re.escape(FIREBASE_REFRESH_URL) + r".*")
 SIGN_IN = re.compile(re.escape(FIREBASE_SIGN_IN_URL) + r".*")
+
+
+@pytest.fixture(autouse=True)
+def aiohttp_314_responses(monkeypatch):
+    """Let aioresponses 0.7.9 build responses on aiohttp 3.14.
+
+    aiohttp 3.14 made stream_writer a required argument and aioresponses doesn't
+    pass it. Remove this once an aioresponses release does.
+    """
+    monkeypatch.setattr(
+        "aioresponses.core.ClientResponse",
+        partial(aiohttp.ClientResponse, stream_writer=Mock(output_size=0)),
+    )
 
 
 @pytest.fixture
